@@ -1,0 +1,51 @@
+# ===== Unity generated =====
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.apk
+*.aab
+*.unitypackage
+*.app
+.vs/
+.vscode/
+.idea/
+sysinfo.txt
+
+# Crashlytics
+crashlytics-build.properties
+
+# Unity3D generated meta files for OS
+.DS_Store
+Thumbs.db
+
+# ===== Backend =====
+Backend/.env
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# ===== Python (if any) =====
+__pycache__/
+*.py[cod]
+.venv/
+venv/
