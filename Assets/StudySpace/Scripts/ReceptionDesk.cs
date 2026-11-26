@@ -15,7 +15,7 @@ namespace StudySpace
             root.transform.position = new Vector3(
                 LibraryLayout.ReceptionDeskPos.x,
                 LibraryLayout.ReceptionDeskPos.y,
-                StudySpaceCharacter.MapDepth);
+                StudySpaceCharacter.MapDepth - 0.05f); // just in front of the seated librarian so the counter reads as foreground
             root.transform.localRotation = Quaternion.Euler(-StudySpaceCharacter.MapPitch, 0, 0);
             var desk = root.AddComponent<ReceptionDesk>();
             desk.Build();

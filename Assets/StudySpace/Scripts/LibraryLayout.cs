@@ -28,13 +28,28 @@ namespace StudySpace
         public const float WorldWidth = 17.6f;
         public static readonly Vector2 Entrance = new Vector2(0, -4.18f);
 
-        // Reception desk sits in the far-left corner of the main hall, away from
-        // the central entrance aisle so it never blocks foot traffic. Visitors
-        // enter through the aisle (y < -3.04, x near 0) and walk straight up
-        // into the hall; the librarian walks from the desk to meet them.
-        public static readonly Vector2 ReceptionDeskPos   = new Vector2(-5.8f, -2.70f);
-        public static readonly Vector2 ReceptionChairPos  = new Vector2(-5.8f, -2.30f);
+        // Reception desk sits at the top-centre of the hall, at the head of the
+        // central aisle. Nothing needs to walk past it, so it never blocks the
+        // route; the librarian sits behind it facing down the aisle and walks
+        // down to meet each group.
+        public static readonly Vector2 ReceptionDeskPos   = new Vector2(0f, 3.25f);
+        public static readonly Vector2 ReceptionChairPos  = new Vector2(0f, 3.62f);
         public static readonly Vector2 ReceptionDeskSize  = new Vector2(1.20f, 0.35f);
+
+        // Where the librarian stands when walking down to greet at the door.
+        public static readonly Vector2 DoorGreetingSpot = new Vector2(0f, -3.25f);
+
+        // Queue positions in front of the counter, spread evenly across its width.
+        public static Vector2 CounterQueueSpot(int index, int count)
+        {
+            float spacing = Mathf.Min(0.26f, 0.92f / Mathf.Max(1, count));
+            float x = ReceptionDeskPos.x + (index - (count - 1) * 0.5f) * spacing;
+            return new Vector2(x, ReceptionDeskPos.y - 0.62f);
+        }
+
+        // Entry positions just inside the main doorway, so a group can be seen
+        // walking in before reaching the counter.
+        public static Vector2 DoorEntrySpot(int index) => new Vector2(0f, -4.05f + index * 0.30f);
 
         public static readonly IReadOnlyList<SeatLocation> Seats = CreateSeats();
         public static IEnumerable<string> InitialOccupiedIds => Seats.Where(seat => seat.InitialActivity != null).Select(seat => seat.Id);
@@ -63,7 +78,7 @@ namespace StudySpace
             Rect.MinMaxRect(4.27f, 1.00f, 6.82f, 3.23f),
             Rect.MinMaxRect(-7.48f, -3.75f, -1.52f, -3.04f),
             Rect.MinMaxRect(1.33f, -3.75f, 7.48f, -3.04f),
-            Rect.MinMaxRect(-6.40f, -2.875f, -5.20f, -2.525f) // reception desk in far-left corner, does NOT block the entrance aisle
+            Rect.MinMaxRect(-0.60f, 3.075f, 0.60f, 3.425f) // reception desk at the top-centre of the hall
         };
 
         public static Vector2 FromPixel(float x, float y) =>

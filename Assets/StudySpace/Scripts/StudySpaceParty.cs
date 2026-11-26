@@ -72,21 +72,7 @@ namespace StudySpace
                 Clear();
                 return;
             }
-            while (members.Count > count)
-            {
-                int last = members.Count - 1;
-                Destroy(members[last].gameObject);
-                members.RemoveAt(last);
-            }
-            while (members.Count < count)
-            {
-                int index = members.Count;
-                Vector2 waiting = LibraryLayout.WaitingSpot(index);
-                var member = StudySpaceCharacter.Create("Group " + GroupNumber + " Visitor " + (index + 1), waiting,
-                    new Color(0.14f + index * 0.05f, 0.42f, 0.66f), false, "studying");
-                member.Stand(Vector2.up);
-                members.Add(member);
-            }
+            ResizeMembers(count);
             assignedSeats = targets ?? System.Array.Empty<string>();
             if (assignedSeats.Length != count)
             {
@@ -96,6 +82,53 @@ namespace StudySpace
             travelling = count;
             for (int index = 0; index < count; index++)
                 StartCoroutine(GoToSeat(members[index], locations[assignedSeats[index]], index));
+        }
+
+        // Spawn the visitors inside the doorway and walk them up the aisle to
+        // queue in front of the reception counter. Call IsMoving to know when done.
+        public void GatherAtCounter(int count)
+        {
+            CancelMovement();
+            if (count < 1 || count > 4) return;
+            ResizeMembers(count, fromDoor: true);
+            travelling = count;
+            for (int index = 0; index < count; index++)
+                StartCoroutine(WalkToCounter(members[index], index, count));
+        }
+
+        private void ResizeMembers(int count, bool fromDoor = false)
+        {
+            while (members.Count > count)
+            {
+                int last = members.Count - 1;
+                Destroy(members[last].gameObject);
+                members.RemoveAt(last);
+            }
+            while (members.Count < count)
+            {
+                int index = members.Count;
+                Vector2 start = fromDoor ? LibraryLayout.DoorEntrySpot(index) : LibraryLayout.WaitingSpot(index);
+                var member = StudySpaceCharacter.Create("Group " + GroupNumber + " Visitor " + (index + 1), start,
+                    new Color(0.14f + index * 0.05f, 0.42f, 0.66f), false, "studying");
+                member.Stand(Vector2.up);
+                members.Add(member);
+            }
+        }
+
+        private IEnumerator WalkToCounter(StudySpaceCharacter member, int order, int count)
+        {
+            yield return new WaitForSeconds(0.35f + order * 0.30f);
+            if (member.LocalChair != null) yield return ClearChair(member);
+            Vector2 spot = LibraryLayout.CounterQueueSpot(order, count);
+            List<Vector2> path = navigation.FindExactPath(member.transform.position, spot);
+            if (path.Count > 0)
+            {
+                aisleWalkers.Add(member);
+                yield return member.WalkAlong(path, 1.55f, next => HasSpaceAhead(member, order, next));
+                aisleWalkers.Remove(member);
+            }
+            member.Stand(Vector2.up); // face the counter
+            travelling--;
         }
 
         private IEnumerator GoToSeat(StudySpaceCharacter member, SeatLocation seat, int order)

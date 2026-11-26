@@ -87,6 +87,10 @@ namespace StudySpace
         private bool relocating;
         private bool returningToReception;
         private bool layoutLimitShown;
+        private Coroutine doorDuty;
+        private float nextDoorDutyAt;
+        private bool librarianAtDoor;
+        private bool guideActive;
         private int waitFit;
         private int lastWaitSecond = -1;
         private UnityWebRequest activeRequest;
@@ -144,6 +148,7 @@ namespace StudySpace
             librarian = guideCharacter.transform;
             librarianStart = librarian.position;
             guideCharacter.SitHere(Vector2.down); // face the counter + visitors below
+            nextDoorDutyAt = Time.unscaledTime + UnityEngine.Random.Range(20f, 35f);
             CreateVisitorGroup();
             foreach (SeatLocation location in LibraryLayout.Seats)
             {
@@ -284,6 +289,68 @@ namespace StudySpace
             UpdateControls();
         }
 
+        // ---------------------------------------------------------------------
+        // Random "walk down to the door and greet" duty for the librarian
+        // ---------------------------------------------------------------------
+
+        private void TickDoorDuty(float now)
+        {
+            if (doorDuty != null || librarianAtDoor || now < nextDoorDutyAt) return;
+            if (isRequestPending || timedDemo != null || departingGroup || relocating ||
+                returningToReception || movement != null || proposal != null || guideActive ||
+                waitDeadline >= 0 || waitExpired)
+            {
+                // Busy: try again a little later instead of firing the moment
+                // the librarian becomes free.
+                nextDoorDutyAt = now + UnityEngine.Random.Range(8f, 16f);
+                return;
+            }
+            doorDuty = StartCoroutine(DoorDuty());
+        }
+
+        private IEnumerator DoorDuty()
+        {
+            librarianAtDoor = true;
+            panel.SetJourney("The librarian walks down to greet visitors at the door.");
+            yield return WalkLibrarianTo(LibraryLayout.DoorGreetingSpot);
+            guideCharacter.Stand(Vector2.down); // face the doorway
+            AdminSpeechBubble.Show(librarian, "Welcome! Looking for a seat?", 2.8f);
+            float until = Time.unscaledTime + UnityEngine.Random.Range(6f, 10f);
+            while (Time.unscaledTime < until && !isRequestPending && !departingGroup) yield return null;
+            doorDuty = null;
+            librarianAtDoor = false;
+            nextDoorDutyAt = Time.unscaledTime + UnityEngine.Random.Range(28f, 48f);
+            if (isRequestPending || departingGroup || returningToReception) yield break;
+            returningToReception = true;
+            movement = StartCoroutine(ReturnToEntrance());
+        }
+
+        private IEnumerator WalkLibrarianTo(Vector2 destination)
+        {
+            // No gold route is drawn here: that line is reserved for seat guidance.
+            List<Vector2> path = navigation.FindExactPath(librarian.position, destination);
+            yield return null;
+            foreach (Vector2 waypoint in path)
+            {
+                Vector3 target = new Vector3(waypoint.x, waypoint.y, librarian.position.z);
+                while ((librarian.position - target).sqrMagnitude > 0.0001f)
+                {
+                    guideCharacter.Walk(target - librarian.position);
+                    librarian.position = Vector3.MoveTowards(librarian.position, target, 1.8f * Time.deltaTime);
+                    yield return null;
+                }
+            }
+        }
+
+        private void CancelDoorDuty()
+        {
+            bool active = doorDuty != null;
+            if (active) { StopCoroutine(doorDuty); doorDuty = null; }
+            librarianAtDoor = false;
+            nextDoorDutyAt = Time.unscaledTime + UnityEngine.Random.Range(28f, 48f);
+            if (active) guideCharacter.Stand(Vector2.down);
+        }
+
         private void RefreshReachability()
         {
             var reachable = new List<string>();
@@ -349,6 +416,13 @@ namespace StudySpace
 
         private void BeginUserRequest(string text, string key)
         {
+            CancelDoorDuty();
+            // An in-flight guide is abandoned so the new request starts cleanly.
+            if (guideActive)
+            {
+                StopMovement("Interrupted by a new request.");
+                party.StopAndWait(keepSeated: true);
+            }
             // Librarian greets the visitors with a phase-aware line.
             var greet = TimeSystem.Instance?.LibrarianGreeting ?? "您好！";
             AdminSpeechBubble.Show(librarian, greet, 2.6f);
@@ -585,6 +659,7 @@ namespace StudySpace
                 if (party.Members.Any(member => member.LocalChair?.Id == id)) occupancy.BeginLeaving(GroupOwner, id);
                 else ReleaseSeat(GroupOwner, id);
             }
+            bool wasRelocating = relocating;
             session.CommitRelocation();
             relocating = false;
             activeGroup.DepartureAt = -1;
@@ -594,16 +669,42 @@ namespace StudySpace
             groupTurn.Action = selected.Decision.action.ToUpperInvariant() + " " + target + ". Guide follows the library aisles after confirmation.";
             groupTurn.Route = string.Join(" -> ", path.Select(point => FormatPosition(point)));
             groupTurn.State = WorldState(selected.Request) + " In transit to " + target + ".";
-            party.Plan(selected.Request.hard_requirements.groupSize, selected.Decision.seat_ids);
             SeatOption chosen = SeatCandidates.Describe(result.Seats, selected.Request.Preferences);
             panel.ShowResult("Your seats " + groupTurn.TargetSeat, chosen.Summary, "Follow the gold route.");
             HighlightSeat(target);
             AdminSpeechBubble.Show(librarian, TimeSystem.Instance?.LibrarianSeatFound ?? "这边请。", 3.0f);
             movingTurn = groupTurn;
-            movement = StartCoroutine(MoveLibrarian(target, path, groupTurn, selected.Request));
+            // Fresh arrivals walk in through the door and up to the counter first,
+            // but only when the librarian is actually at the counter. If the
+            // librarian is out greeting at the door, the old door-side flow is used.
+            bool gatherAtCounter = !wasRelocating &&
+                Vector2.Distance(librarian.position, LibraryLayout.ReceptionChairPos) < 2.0f;
+            movement = StartCoroutine(GuideAndLead(target, path, groupTurn, selected.Request,
+                selected.Decision.seat_ids, selected.Request.hard_requirements.groupSize, gatherAtCounter));
             UpdateControls();
             RenderTrace();
             return true;
+        }
+
+        private IEnumerator GuideAndLead(string targetId, List<Vector2> path, TraceTurn turn, DecisionRequest request,
+            string[] seatIds, int groupSize, bool gatherAtCounter)
+        {
+            guideActive = true;
+            if (gatherAtCounter)
+            {
+                guideCharacter.Stand(Vector2.down);
+                AdminSpeechBubble.Show(librarian, "This way to the counter, please.", 2.6f);
+                party.GatherAtCounter(groupSize);
+                float timeout = Time.unscaledTime + 15f;
+                while (party.IsMoving && Time.unscaledTime < timeout && !departingGroup) yield return null;
+                List<Vector2> fresh = navigation.FindPath(librarian.position, locations[targetId]);
+                if (fresh.Count > 0) path = fresh;
+                yield return new WaitForSeconds(0.35f);
+            }
+            party.Plan(groupSize, seatIds);
+            turn.Route = string.Join(" -> ", path.Select(point => FormatPosition(point)));
+            yield return MoveLibrarian(targetId, path, turn, request);
+            guideActive = false;
         }
 
         private void RefreshChangedProposal(string[] ids, string key)
@@ -775,6 +876,7 @@ namespace StudySpace
             {
                 TickPopulation(Time.unscaledTime);
                 TickSession(Time.unscaledTime);
+                TickDoorDuty(Time.unscaledTime);
             }
             ApplyAmbientTint();
         }
@@ -1119,6 +1221,8 @@ namespace StudySpace
             groups.Clear();
             groupSequence = 0;
             CreateVisitorGroup();
+            CancelDoorDuty();
+            guideActive = false;
             librarian.position = librarianStart;
             guideCharacter.SitHere(Vector2.down);
             foreach (StudySpaceCharacter student in seatNpcs.Values.Where(npc => npc != null).Select(npc => npc.GetComponent<StudySpaceCharacter>()).Concat(temporaryStudents).Distinct().ToArray())
@@ -1165,6 +1269,7 @@ namespace StudySpace
             if (movement != null) StopCoroutine(movement);
             movement = null;
             movingTurn = null;
+            guideActive = false;
             returningToReception = false;
             guideCharacter.Stand(Vector2.down);
             routeLine.positionCount = 0;
